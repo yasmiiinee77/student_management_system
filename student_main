@@ -1,0 +1,300 @@
+"""Student Grade Management System - KH4001ENG (single-file version).
+
+Run the program:   python3 student_grade_system.py
+Run the tests:     python3 student_grade_system.py test      (or menu option 9)
+"""
+import sys
+import unittest
+DEFAULT_FILE = "students.txt"
+class Student:
+    """Base class: stores a student's name, ID and (private) grades."""
+
+    def __init__(self, name, student_id):
+        self.name = name
+        self.student_id = student_id
+        self.__grades = []          # private: use get_grades / add_grades
+
+    def get_grades(self):
+        """Return a copy of the grades so outside code cannot change them."""
+        return list(self.__grades)
+
+    def add_grades(self, *grades):
+        """Add one or more grades. Every grade must be a number from 0 to 100.
+        If any grade is invalid, nothing is added and ValueError is raised."""
+        for g in grades:
+            if isinstance(g, bool) or not isinstance(g, (int, float)):
+                raise ValueError(f"Grade must be a number, got {g!r}")
+            if not 0 <= g <= 100:
+                raise ValueError(f"Grade must be between 0 and 100, got {g}")
+        self.__grades.extend(grades)
+
+    def calculate_average(self):
+        """Average of all grades; 0.0 if the student has no grades."""
+        grades = self.__grades
+        return sum(grades) / len(grades) if grades else 0.0
+
+    def calculate_grade(self):
+        """Convert the average into a letter grade."""
+        if not self.__grades:
+            return "N/A"
+        avg = self.calculate_average()
+        if avg >= 70:
+            return "A"
+        if avg >= 60:
+            return "B"
+        if avg >= 50:
+            return "C"
+        if avg >= 40:
+            return "D"
+        return "F"
+
+    def display_info(self):
+        print(f"ID: {self.student_id} | Name: {self.name}")
+        print(f"  Grades: {self.__grades} | Average: {self.calculate_average():.2f}"
+              f" | Result: {self.calculate_grade()}")
+
+
+class UndergraduateStudent(Student):
+    """Adds a 'major'."""
+
+    def __init__(self, name, student_id, major):
+        super().__init__(name, student_id)
+        self.major = major
+
+    def display_info(self):
+        print(f"[Undergraduate] Major: {self.major}")
+        super().display_info()
+
+
+class GraduateStudent(Student):
+    """Adds a 'program_title'."""
+
+    def __init__(self, name, student_id, program_title):
+        super().__init__(name, student_id)
+        self.program_title = program_title
+
+    def display_info(self):
+        print(f"[Graduate] Program: {self.program_title}")
+        super().display_info()
+
+
+def Grades_sort(students):
+    result = list(students)
+    for i in range(1, len(result)):
+        current = result[i]
+        j = i - 1
+        while j >= 0 and result[j].calculate_average() > current.calculate_average():
+            result[j + 1] = result[j]
+            j -= 1
+        result[j + 1] = current
+    return result
+
+def save_students(students, filename=DEFAULT_FILE):
+    try:
+        with open(filename, "w") as f:          # 'with' closes the file safely
+            for s in students:
+                if isinstance(s, GraduateStudent):
+                    kind, extra = "G", s.program_title
+                else:
+                    kind, extra = "U", s.major
+                grades = ",".join(str(g) for g in s.get_grades())
+                f.write(f"{kind}|{s.name}|{s.student_id}|{extra}|{grades}\n")
+        return True
+    except OSError as error:
+        print(f"Could not save to '{filename}': {error}")
+        return False
+
+
+def read_students(filename=DEFAULT_FILE):
+    students = []
+    try:
+        with open(filename, "r") as f:
+            for line_number, line in enumerate(f, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split("|")
+                if len(parts) != 5 or parts[0] not in ("U", "G"):
+                    print(f"Skipping bad line {line_number}")
+                    continue
+                kind, name, sid, extra, grades = parts
+                student = (GraduateStudent(name, sid, extra) if kind == "G"
+                           else UndergraduateStudent(name, sid, extra))
+                try:
+                    student.add_grades(*[float(g) for g in grades.split(",") if g])
+                except ValueError:
+                    print(f"Skipping line {line_number}: invalid grades")
+                    continue
+                students.append(student)
+    except FileNotFoundError:
+        print(f"File '{filename}' not found - no records loaded.")
+    except OSError as error:
+        print(f"Could not read '{filename}': {error}")
+    return students
+
+class TestGrades(unittest.TestCase):
+    def test_valid_grades_correct_average(self):
+        s = Student("Ali", "1")
+        s.add_grades(80, 90, 70)
+        self.assertAlmostEqual(s.calculate_average(), 80.0)
+
+    def test_boundary_grades_accepted(self):
+        s = Student("Ali", "1")
+        s.add_grades(0, 100)
+        self.assertEqual(s.get_grades(), [0, 100])
+
+    def test_invalid_grades_rejected(self):
+        s = Student("Ali", "1")
+        for bad in (-1, 101, "abc", None):
+            with self.assertRaises(ValueError):
+                s.add_grades(bad)
+        self.assertEqual(s.get_grades(), [])
+
+    def test_no_grades_handled(self):
+        s = Student("Ali", "1")
+        self.assertEqual(s.calculate_average(), 0.0)
+        self.assertEqual(s.calculate_grade(), "N/A")
+
+
+class TestSorting(unittest.TestCase):
+    def test_sorted_ascending(self):
+        a = Student("A", "1"); a.add_grades(90)
+        b = Student("B", "2"); b.add_grades(50)
+        c = Student("C", "3"); c.add_grades(70)
+        self.assertEqual([s.name for s in Grades_sort([a, b, c])], ["B", "C", "A"])
+
+
+class TestFiles(unittest.TestCase):
+    def test_file_read_correctly(self):
+        import os
+        import tempfile
+        ug = UndergraduateStudent("Ali", "101", "Mechanical")
+        ug.add_grades(80, 90, 70)
+        gr = GraduateStudent("Sara", "201", "Robotics")
+        gr.add_grades(85, 95, 90)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "students.txt")
+            self.assertTrue(save_students([ug, gr], path))
+            loaded = read_students(path)
+        self.assertEqual(len(loaded), 2)
+        self.assertIsInstance(loaded[0], UndergraduateStudent)
+        self.assertEqual(loaded[0].major, "Mechanical")
+        self.assertAlmostEqual(loaded[1].calculate_average(), 90.0)
+        self.assertEqual(loaded[1].program_title, "Robotics")
+
+    def test_missing_file_does_not_crash(self):
+        self.assertEqual(read_students("no_such_file.txt"), [])
+
+
+def run_tests():
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    unittest.TextTestRunner(verbosity=2).run(suite)
+
+def find_student(students, student_id):
+    for s in students:
+        if s.student_id == student_id:
+            return s
+    return None
+
+
+def add_student(students):
+    name = input("Name: ").strip()
+    student_id = input("Student ID: ").strip()
+    if not name or not student_id or "|" in name + student_id:
+        print("Name and ID must not be empty or contain '|'.")
+        return
+    if find_student(students, student_id):
+        print("A student with that ID already exists.")
+        return
+    kind = input("Type - (U)ndergraduate or (G)raduate: ").strip().upper()
+    if kind == "U":
+        major = input("Major: ").strip()
+        students.append(UndergraduateStudent(name, student_id, major))
+    elif kind == "G":
+        program = input("Program title: ").strip()
+        students.append(GraduateStudent(name, student_id, program))
+    else:
+        print("Invalid type.")
+        return
+    print("Student added.")
+
+
+def enter_grades(students):
+    student = find_student(students, input("Student ID: ").strip())
+    if student is None:
+        print("Student not found.")
+        return
+    print("Enter grades from 0 to 100. Press Enter on an empty line to finish.")
+    while True:
+        raw = input("Grade: ").strip()
+        if raw == "":
+            break
+        try:
+            student.add_grades(float(raw))
+        except ValueError as error:
+            print(f"Rejected: {error}")
+
+
+def show_students(students):
+    if not students:
+        print("No students yet.")
+    for s in students:
+        s.display_info()
+
+
+def run_demo(students):
+    """Milestone 5: one student per class, three grades each."""
+    ug = UndergraduateStudent("Ali", "101", "Mechanical Engineering")
+    ug.add_grades(80, 90, 70)
+    gr = GraduateStudent("Sara", "201", "Robotics")
+    gr.add_grades(85, 95, 90)
+    students.extend([ug, gr])
+    show_students(students)
+
+
+def main():
+    students = []
+    menu = """
+=== Student Grade Management System ===
+1. Add a student
+2. Enter grades
+3. Show all students
+4. Sort students by average (ascending)
+5. Save records
+6. Retrieve records
+7. Load demo students
+8. Exit
+9. Run tests"""
+    while True:
+        print(menu)
+        choice = input("Choose an option: ").strip()
+        if choice == "1":
+            add_student(students)
+        elif choice == "2":
+            enter_grades(students)
+        elif choice == "3":
+            show_students(students)
+        elif choice == "4":
+            show_students(Grades_sort(students))
+        elif choice == "5":
+            if save_students(students):
+                print(f"Records saved to {DEFAULT_FILE}")
+        elif choice == "6":
+            students = read_students()
+            print(f"{len(students)} student(s) loaded.")
+        elif choice == "7":
+            run_demo(students)
+        elif choice == "8":
+            print("Goodbye!")
+            break
+        elif choice == "9":
+            run_tests()
+        else:
+            print("Invalid option, please choose 1-9.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        run_tests()
+    else:
+        main()
